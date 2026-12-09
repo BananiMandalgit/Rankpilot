@@ -183,7 +183,7 @@ def test_api_reports_provider_failure_and_keeps_deterministic_results(monkeypatc
     assert data["ai_status"] == "failed"
     assert data["recommendations"] == []
     assert data["correction_verifications"] == []
-    assert len(ai_client.prompts) == 3
+    assert len(ai_client.prompts) == 1
     assert "provider timeout" not in response.text
 
 

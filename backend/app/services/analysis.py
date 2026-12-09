@@ -45,6 +45,7 @@ _AI_TIME_BUDGET_SECONDS = 30.0
 class _BudgetedAIClient:
     client: _TimeoutAwareAIClient
     deadline: float
+    exhausted: bool = False
 
     @property
     def remaining_ms(self) -> int:
@@ -52,10 +53,17 @@ class _BudgetedAIClient:
         return max(0, int(remaining * 1000))
 
     def generate(self, prompt: str) -> str:
+        if self.exhausted:
+            raise TimeoutError("AI analysis time budget exhausted.")
         timeout_ms = self.remaining_ms
         if timeout_ms <= 0:
+            self.exhausted = True
             raise TimeoutError("AI analysis time budget exhausted.")
-        return self.client.generate_with_timeout(prompt, timeout_ms=timeout_ms)
+        try:
+            return self.client.generate_with_timeout(prompt, timeout_ms=timeout_ms)
+        except TimeoutError:
+            self.exhausted = True
+            raise
 
 
 @dataclass(slots=True)
@@ -232,6 +240,7 @@ class AnalysisService:
                 for rule in supported_rules:
                     if (
                         call_count >= _MAX_AI_CALLS_PER_ANALYSIS
+                        or budgeted_client.exhausted
                         or budgeted_client.remaining_ms <= 0
                     ):
                         statuses.append("failed")
@@ -261,6 +270,7 @@ class AnalysisService:
                 for issue in legacy_issues:
                     if (
                         call_count >= _MAX_AI_CALLS_PER_ANALYSIS
+                        or budgeted_client.exhausted
                         or budgeted_client.remaining_ms <= 0
                     ):
                         statuses.append("failed")
