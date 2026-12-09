@@ -3,10 +3,12 @@
 import json
 import re
 
-from app.schemas.aeo import AEOResult
-
-# If Member 1 has published PageData as a schema, import it instead:
-# from app.schemas.page_data import PageData
+from app.schemas.aeo import (
+    AEO_CRITERION_WEIGHTS,
+    AEOResult,
+    AEOCriterionResult,
+    CriterionEvidence,
+)
 
 MIN_WORD_COUNT = 300
 QUESTION_STARTERS = ("what", "why", "how", "when", "where", "who", "which")
@@ -22,6 +24,8 @@ FRESHNESS_PATTERNS = (
     re.compile(r"article:modified_time", re.IGNORECASE),
     re.compile(r"<time[^>]+datetime", re.IGNORECASE),
 )
+TOTAL_AEO_WEIGHT = sum(AEO_CRITERION_WEIGHTS.values())
+HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 
 
 class AEOAnalyzer:
@@ -90,14 +94,260 @@ class AEOAnalyzer:
                     "(dateModified / article:modified_time / <time datetime>)"
                 )
 
+        criteria = self.evaluate_criteria(page_data)
+        readiness_score, evidence_coverage, coverage_adjusted_score = (
+            self._calculate_coverage_scores(criteria)
+        )
+
         return AEOResult(
             aeo_score=max(score, 0),
             issues=issues,
+            aeo_criteria=criteria,
+            aeo_readiness_score=readiness_score,
+            aeo_evidence_coverage=evidence_coverage,
+            aeo_coverage_adjusted_score=coverage_adjusted_score,
             structured_data_ok=structured_data_ok,
             schema_types_found=schema_types_found,
             qa_structure_ok=qa_structure_ok,
             freshness_signals_ok=freshness_signals_ok,
         )
+
+    def evaluate_criteria(self, page_data) -> list[AEOCriterionResult]:
+        """Evaluate the seven coverage-aware criteria from extracted page data."""
+        availability = getattr(page_data, "evidence_availability", {})
+        text_state = self._availability(availability, "text")
+        structure_state = self._availability(availability, "document_structure")
+        extracted_text = getattr(page_data, "text", "") or ""
+        blocks = getattr(page_data, "document_structure", [])
+        raw_html = getattr(page_data, "raw_html", "") or ""
+        extraction_succeeded = any(
+            state in ("present", "absent")
+            for state in availability.values()
+        ) if isinstance(availability, dict) else False
+
+        results: list[AEOCriterionResult] = []
+
+        heading_blocks = [
+            block for block in blocks
+            if getattr(block, "tag", "") in HEADING_TAGS
+        ]
+        if structure_state == "unavailable":
+            results.append(self._unavailable_result(
+                "aeo.heading_structure",
+                "Document structure could not be inspected.",
+            ))
+        else:
+            headings_observed = "; ".join(
+                f"{block.tag}: {block.text}" for block in heading_blocks
+            ) or "No heading elements found in the extracted document."
+            results.append(self._evaluated_result(
+                "aeo.heading_structure",
+                len(heading_blocks) >= 2,
+                "document_structure",
+                headings_observed,
+                "At least two heading elements are required.",
+            ))
+
+        question_match = self._question_evidence(extracted_text)
+        if text_state == "unavailable":
+            results.append(self._unavailable_result(
+                "aeo.question_like_content",
+                "Extracted text could not be inspected.",
+            ))
+        else:
+            results.append(self._evaluated_result(
+                "aeo.question_like_content",
+                question_match is not None,
+                "text",
+                question_match or extracted_text or "No text was extracted from the parsed page.",
+                "Question-like wording or a question mark is required.",
+            ))
+
+        if text_state == "unavailable":
+            results.append(self._unavailable_result(
+                "aeo.content_depth",
+                "Extracted text and word count could not be inspected.",
+            ))
+        else:
+            word_count = getattr(page_data, "word_count", 0)
+            results.append(self._evaluated_result(
+                "aeo.content_depth",
+                word_count >= MIN_WORD_COUNT,
+                "word_count",
+                f"Extracted word count: {word_count}.",
+                f"At least {MIN_WORD_COUNT} extracted words are required.",
+            ))
+
+        faq_match = self._faq_evidence(extracted_text)
+        if text_state == "unavailable":
+            results.append(self._unavailable_result(
+                "aeo.faq_signal",
+                "Extracted text could not be inspected for FAQ signals.",
+            ))
+        else:
+            results.append(self._evaluated_result(
+                "aeo.faq_signal",
+                faq_match is not None,
+                "text",
+                faq_match or "No configured FAQ signal was found in extracted text.",
+                "An FAQ/Q&A signal is required.",
+            ))
+
+        qa_pair = self._question_answer_evidence(blocks)
+        if structure_state == "unavailable":
+            results.append(self._unavailable_result(
+                "aeo.question_answer_structure",
+                "Ordered document structure could not be inspected.",
+            ))
+        else:
+            qa_observed = (
+                f"Question block: {qa_pair[0]}; answer block: {qa_pair[1]}"
+                if qa_pair
+                else "No question heading followed by a non-empty answer block was found."
+            )
+            results.append(self._evaluated_result(
+                "aeo.question_answer_structure",
+                qa_pair is not None,
+                "document_structure",
+                qa_observed,
+                "A question heading followed by an answer block is required.",
+            ))
+
+        html_available = bool(raw_html) or extraction_succeeded
+        if not html_available:
+            results.append(self._unavailable_result(
+                "aeo.structured_data",
+                "Source HTML was unavailable for structured-data inspection.",
+            ))
+            results.append(self._unavailable_result(
+                "aeo.freshness",
+                "Source HTML was unavailable for freshness-signal inspection.",
+            ))
+        else:
+            structured_data_ok, schema_types = self._detect_structured_data(raw_html)
+            structured_observed = (
+                "Supported schema types found: " + ", ".join(schema_types) + "."
+                if schema_types
+                else "No supported JSON-LD schema types were detected in source HTML."
+            )
+            results.append(self._evaluated_result(
+                "aeo.structured_data",
+                structured_data_ok,
+                "raw_html",
+                structured_observed,
+                "Supported JSON-LD schema is required.",
+            ))
+
+            freshness_match = self._freshness_evidence(raw_html)
+            results.append(self._evaluated_result(
+                "aeo.freshness",
+                freshness_match is not None,
+                "raw_html",
+                freshness_match or "No configured freshness marker was found in source HTML.",
+                "A dateModified, article:modified_time, or time datetime marker is required.",
+            ))
+
+        return results
+
+    @staticmethod
+    def _availability(availability, field: str) -> str:
+        if not isinstance(availability, dict):
+            return "unavailable"
+        state = availability.get(field)
+        return state if state in ("present", "absent") else "unavailable"
+
+    @staticmethod
+    def _unavailable_result(criterion_id: str, reason: str) -> AEOCriterionResult:
+        return AEOCriterionResult(
+            criterion_id=criterion_id,
+            weight=AEO_CRITERION_WEIGHTS[criterion_id],
+            state="unavailable",
+            unavailable_reason=reason,
+        )
+
+    @staticmethod
+    def _evaluated_result(
+        criterion_id: str,
+        passed: bool,
+        source: str,
+        observed: str,
+        expected: str,
+    ) -> AEOCriterionResult:
+        return AEOCriterionResult(
+            criterion_id=criterion_id,
+            weight=AEO_CRITERION_WEIGHTS[criterion_id],
+            state="pass" if passed else "fail",
+            evidence=[
+                CriterionEvidence(
+                    source=source,
+                    observed=observed,
+                    expected=expected,
+                )
+            ],
+        )
+
+    @staticmethod
+    def _calculate_coverage_scores(
+        criteria: list[AEOCriterionResult],
+    ) -> tuple[float | None, float, float | None]:
+        evaluated_weight = sum(
+            criterion.weight for criterion in criteria
+            if criterion.state != "unavailable"
+        )
+        passed_weight = sum(
+            criterion.weight for criterion in criteria
+            if criterion.state == "pass"
+        )
+        evidence_coverage = 100.0 * evaluated_weight / TOTAL_AEO_WEIGHT
+        if evaluated_weight == 0:
+            return None, 0.0, None
+        return (
+            100.0 * passed_weight / evaluated_weight,
+            evidence_coverage,
+            100.0 * passed_weight / TOTAL_AEO_WEIGHT,
+        )
+
+    @staticmethod
+    def _question_evidence(text: str) -> str | None:
+        lowered = text.lower()
+        if "?" in text:
+            index = text.index("?")
+            start = text.rfind(" ", 0, index)
+            return text[max(0, start - 100):index + 1].strip()
+        for starter in QUESTION_STARTERS:
+            match = re.search(rf"\b{starter}\b", lowered)
+            if match:
+                return text[max(0, match.start() - 40):match.end() + 80].strip()
+        return None
+
+    @staticmethod
+    def _faq_evidence(text: str) -> str | None:
+        lowered = text.lower()
+        for keyword in FAQ_KEYWORDS:
+            index = lowered.find(keyword)
+            if index >= 0:
+                return text[index:index + len(keyword)]
+        return None
+
+    @staticmethod
+    def _question_answer_evidence(blocks) -> tuple[str, str] | None:
+        for index, block in enumerate(blocks):
+            question = getattr(block, "text", "").strip()
+            if getattr(block, "tag", "") not in HEADING_TAGS or not question.endswith("?"):
+                continue
+            for answer_block in blocks[index + 1:index + 3]:
+                answer = getattr(answer_block, "text", "").strip()
+                if answer:
+                    return question, answer
+        return None
+
+    @staticmethod
+    def _freshness_evidence(raw_html: str) -> str | None:
+        for pattern in FRESHNESS_PATTERNS:
+            match = pattern.search(raw_html)
+            if match:
+                return raw_html[max(0, match.start() - 40):match.end() + 100]
+        return None
 
     # ---------- individual checks (original 4, unchanged) ----------
 
