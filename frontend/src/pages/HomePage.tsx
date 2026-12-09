@@ -1,7 +1,12 @@
 import { FormEvent, useMemo, useState } from 'react';
 import { MetricCard } from '../components/dashboard/MetricCard';
 import { SectionTitle } from '../components/dashboard/SectionTitle';
-import { AnalyzeResponse, analyzeWebsite } from '../services/analyze';
+import {
+  AEOCriterionId,
+  AnalyzeResponse,
+  AIStatus,
+  analyzeWebsite,
+} from '../services/analyze';
 
 type AnalysisStatus = 'ready' | 'loading' | 'success' | 'error';
 type Priority = 'High' | 'Medium' | 'Low';
@@ -214,6 +219,64 @@ function buildPageSummary(analysis: AnalyzeResponse | null) {
 
 function toNormalizedIssueList(items: unknown[]) {
   return items.map(toDisplayText).map((text) => text.trim()).filter(Boolean);
+}
+
+const criterionLabels: Record<AEOCriterionId, string> = {
+  'aeo.heading_structure': 'Heading structure',
+  'aeo.question_like_content': 'Question-like content',
+  'aeo.content_depth': 'Content depth',
+  'aeo.faq_signal': 'FAQ signal',
+  'aeo.question_answer_structure': 'Question-answer structure',
+  'aeo.structured_data': 'Structured data',
+  'aeo.freshness': 'Freshness',
+};
+
+const aiStatusLabels: Record<AIStatus, string> = {
+  not_configured: 'AI is not configured',
+  generated: 'AI recommendations generated',
+  failed: 'AI recommendations unavailable due to a provider failure',
+  invalid_response: 'AI returned an invalid recommendation response',
+};
+
+function formatPercentage(value: number | null | undefined): string {
+  return value === null || value === undefined ? 'Not produced' : `${value.toFixed(1)}%`;
+}
+
+function parseRecommendation(text: string) {
+  const explanationPrefix = 'Explanation:\n';
+  const recommendationMarker = '\n\nRecommendation:\n';
+  const suggestedMarker = '\n\nSuggested:\n';
+
+  if (!text.startsWith(explanationPrefix)) {
+    return { explanation: null, recommendation: text, suggestedAction: null };
+  }
+
+  const recommendationIndex = text.indexOf(recommendationMarker, explanationPrefix.length);
+  if (recommendationIndex < 0) {
+    return { explanation: null, recommendation: text, suggestedAction: null };
+  }
+
+  const suggestedIndex = text.indexOf(
+    suggestedMarker,
+    recommendationIndex + recommendationMarker.length,
+  );
+  return {
+    explanation: text.slice(explanationPrefix.length, recommendationIndex).trim(),
+    recommendation: text
+      .slice(
+        recommendationIndex + recommendationMarker.length,
+        suggestedIndex < 0 ? undefined : suggestedIndex,
+      )
+      .trim(),
+    suggestedAction:
+      suggestedIndex < 0
+        ? null
+        : text.slice(suggestedIndex + suggestedMarker.length).trim(),
+  };
+}
+
+function getAIStatusLabel(status: AIStatus | null | undefined): string {
+  return status ? aiStatusLabels[status] : 'AI status not returned';
 }
 
 function groupRecommendations(issues: string[], recommendations: string[]) {
@@ -471,7 +534,7 @@ export function HomePage() {
               >
                 <SectionTitle
                   title="SEO Issues"
-                  description="The backend returns the score and issue list; the suggested priority below is inferred from the score and issue type."
+                  description="Legacy issue messages and structured rule results returned by the analysis API."
                 />
                 <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-700">
                   {seoOpen ? 'Hide' : 'Show'}
@@ -506,6 +569,45 @@ export function HomePage() {
                       No SEO issues were returned for this page.
                     </div>
                   )}
+
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-semibold text-slate-900">Structured SEO rule results</h3>
+                    {analysis.seo_rule_results?.length ? (
+                      analysis.seo_rule_results.map((rule) => (
+                        <article key={rule.rule_id} className="rounded-xl border border-slate-200 bg-white p-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h4 className="text-sm font-semibold text-slate-900">{rule.rule_id}</h4>
+                            <span
+                              className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                rule.passed
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-rose-100 text-rose-800'
+                              }`}
+                            >
+                              {rule.passed ? 'Pass' : 'Fail'}
+                            </span>
+                          </div>
+                          {rule.evidence.length > 0 ? (
+                            <ul className="mt-3 space-y-2">
+                              {rule.evidence.map((evidence, index) => (
+                                <li key={`${evidence.source}-${index}`} className="text-sm leading-6 text-slate-700">
+                                  <span className="font-medium">{evidence.source}: </span>
+                                  {evidence.observed}
+                                  {evidence.expected ? ` Expected: ${evidence.expected}` : ''}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="mt-2 text-sm text-slate-600">No evidence was returned for this rule.</p>
+                          )}
+                        </article>
+                      ))
+                    ) : (
+                      <p className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm text-slate-600">
+                        Structured SEO rule results were not returned.
+                      </p>
+                    )}
+                  </div>
                 </div>
               ) : null}
             </section>
@@ -518,7 +620,7 @@ export function HomePage() {
               >
                 <SectionTitle
                   title="AEO Analysis"
-                  description="The current API returns the overall AEO score and the issue list. Individual AEO check results are not currently returned by the API."
+                  description="Coverage-aware criteria and measurements are shown separately from the legacy AEO score."
                 />
                 <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-700">
                   {aeoOpen ? 'Hide' : 'Show'}
@@ -527,28 +629,95 @@ export function HomePage() {
 
               {aeoOpen ? (
                 <div className="mt-4 space-y-3">
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
-                    <p className="text-[10px] font-semibold tracking-[0.18em] text-slate-500 uppercase">Current AEO score</p>
-                    <p className="mt-2 text-2xl font-semibold text-slate-900 sm:text-3xl">{analysis.aeo_score}/100</p>
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <MetricCard
+                      label="AEO readiness"
+                      value={formatPercentage(analysis.aeo_readiness_score)}
+                      helperText="Score across criteria that had usable evidence."
+                      tone="teal"
+                    />
+                    <MetricCard
+                      label="Evidence coverage"
+                      value={formatPercentage(analysis.aeo_evidence_coverage)}
+                      helperText="Share of the total criterion weight that was evaluated."
+                      tone="emerald"
+                    />
+                    <MetricCard
+                      label="Coverage-adjusted score"
+                      value={formatPercentage(analysis.aeo_coverage_adjusted_score)}
+                      helperText="Passed criterion weight divided by the full criterion weight."
+                      tone="amber"
+                    />
+                    <MetricCard
+                      label="Legacy AEO score"
+                      value={`${analysis.aeo_score}/100`}
+                      helperText="Existing AEO score; retained independently from the new measurements."
+                      tone="teal"
+                    />
                   </div>
 
-                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm leading-6 text-amber-900">
-                    Individual AEO check results are not currently returned by the API.
-                  </div>
-
-                  {issueItems.length > 0 ? (
-                    <div className="space-y-2">
-                      {issueItems.map((issue) => (
-                        <div key={issue} className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
-                          <p className="text-sm font-semibold text-slate-900">{issue}</p>
-                        </div>
+                  {analysis.aeo_criteria?.length ? (
+                    <div className="space-y-3">
+                      {analysis.aeo_criteria.map((criterion, index) => (
+                        <article
+                          key={`${criterion.criterion_id}-${index}`}
+                          className="rounded-xl border border-slate-200 bg-slate-50 p-3.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h3 className="text-sm font-semibold text-slate-900">
+                              {criterionLabels[criterion.criterion_id]} <span className="font-normal text-slate-500">({criterion.weight} weight)</span>
+                            </h3>
+                            <span
+                              className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                criterion.state === 'pass'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : criterion.state === 'fail'
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : 'bg-amber-100 text-amber-900'
+                              }`}
+                            >
+                              {criterion.state}
+                            </span>
+                          </div>
+                          {criterion.state === 'unavailable' ? (
+                            <p className="mt-2 text-sm leading-6 text-slate-700">
+                              {criterion.unavailable_reason ?? 'No unavailable reason was returned.'}
+                            </p>
+                          ) : criterion.evidence.length > 0 ? (
+                            <ul className="mt-2 space-y-2">
+                              {criterion.evidence.map((evidence, evidenceIndex) => (
+                                <li
+                                  key={`${evidence.source}-${evidenceIndex}`}
+                                  className="text-sm leading-6 text-slate-700"
+                                >
+                                  <span className="font-medium">{evidence.source}: </span>
+                                  {evidence.observed}
+                                  {evidence.expected ? ` Expected: ${evidence.expected}` : ''}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="mt-2 text-sm text-slate-600">No evidence was returned.</p>
+                          )}
+                        </article>
                       ))}
                     </div>
                   ) : (
                     <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-600">
-                      No AEO issues were returned by the API.
+                      Structured AEO criteria were not returned. Empty criteria do not mean every criterion passed.
                     </div>
                   )}
+
+                  <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                    <h3 className="text-sm font-semibold text-slate-900">Legacy issue messages</h3>
+                    {issueItems.length > 0 ? (
+                      <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-slate-700">
+                        {issueItems.map((issue, index) => <li key={`${issue}-${index}`}>{issue}</li>)}
+                      </ul>
+                    ) : (
+                      <p className="mt-2 text-sm text-slate-600">No legacy issue messages were returned.</p>
+                    )}
+                  </div>
                 </div>
               ) : null}
             </section>
@@ -570,6 +739,13 @@ export function HomePage() {
 
               {recommendationsOpen ? (
                 <div className="mt-4 space-y-3">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                    <p className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-500">AI availability</p>
+                    <p className="mt-1 text-sm font-medium text-slate-800">
+                      {getAIStatusLabel(analysis.ai_status)}
+                    </p>
+                  </div>
+
                   {recommendationGroups.length > 0 ? (
                     recommendationGroups.map((group) => (
                       <div key={group.issue} className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
@@ -581,30 +757,31 @@ export function HomePage() {
                         ) : null}
 
                         <div className="mt-3 space-y-2">
-                          {group.recommendations.map((recommendation) => (
-                            <div key={recommendation} className="rounded-xl border border-slate-200 bg-white p-3.5">
-                              <div className="space-y-2.5">
-                                <div>
-                                  <p className="text-[10px] font-semibold tracking-[0.18em] text-slate-500 uppercase">Why it matters</p>
-                                  <p className="mt-1 text-sm leading-6 text-slate-700">
-                                    This recommendation is part of the analysis output for the current page and addresses the identified issue in the result set.
-                                  </p>
+                          {group.recommendations.map((recommendation, index) => {
+                            const parsed = parseRecommendation(recommendation);
+                            return (
+                              <article key={`${group.issue}-${index}`} className="rounded-xl border border-slate-200 bg-white p-3.5">
+                                <div className="space-y-2.5">
+                                  {parsed.explanation ? (
+                                    <div>
+                                      <p className="text-[10px] font-semibold tracking-[0.18em] text-slate-500 uppercase">AI explanation</p>
+                                      <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{parsed.explanation}</p>
+                                    </div>
+                                  ) : null}
+                                  <div>
+                                    <p className="text-[10px] font-semibold tracking-[0.18em] text-slate-500 uppercase">Recommendation</p>
+                                    <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{parsed.recommendation}</p>
+                                  </div>
+                                  {parsed.suggestedAction ? (
+                                    <div>
+                                      <p className="text-[10px] font-semibold tracking-[0.18em] text-slate-500 uppercase">Suggested corrective action (not applied)</p>
+                                      <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{parsed.suggestedAction}</p>
+                                    </div>
+                                  ) : null}
                                 </div>
-
-                                <div>
-                                  <p className="text-[10px] font-semibold tracking-[0.18em] text-slate-500 uppercase">Recommendation</p>
-                                  <p className="mt-1 text-sm leading-6 text-slate-800">{recommendation}</p>
-                                </div>
-
-                                <div>
-                                  <p className="text-[10px] font-semibold tracking-[0.18em] text-slate-500 uppercase">Suggested implementation</p>
-                                  <p className="mt-1 text-sm leading-6 text-slate-700">
-                                    Apply this recommendation to the relevant page content, metadata, or structure and re-run the analysis after the update.
-                                  </p>
-                                </div>
-                              </div>
-                            </div>
-                          ))}
+                              </article>
+                            );
+                          })}
                         </div>
                       </div>
                     ))
@@ -615,6 +792,77 @@ export function HomePage() {
                   )}
                 </div>
               ) : null}
+            </section>
+
+            <section className="rounded-[1.5rem] border border-slate-200 bg-white/90 p-4 shadow-soft backdrop-blur sm:p-5">
+              <SectionTitle
+                title="Correction verification"
+                description="Each result is an independent in-memory simulation. No correction is applied to the live website."
+              />
+              <div className="mt-4 space-y-3">
+                {analysis.correction_verifications?.length ? (
+                  analysis.correction_verifications.map((verification, index) => (
+                    <article
+                      key={`${verification.target_rule_id}-${index}`}
+                      className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-sm font-semibold text-slate-900">{verification.target_rule_id}</h3>
+                        <span className="rounded-full bg-slate-200 px-2.5 py-1 text-xs font-semibold capitalize text-slate-800">
+                          {verification.status}
+                        </span>
+                      </div>
+                      {verification.corrective_action ? (
+                        <p className="mt-2 break-words text-sm leading-6 text-slate-700">
+                          Proposed action: {verification.corrective_action.operation} — {verification.corrective_action.value}
+                        </p>
+                      ) : null}
+                      <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                        <p className="rounded-lg bg-white p-3 text-sm text-slate-700">
+                          Original SEO score: <span className="font-semibold">{verification.before_score}/100</span>
+                        </p>
+                        <p className="rounded-lg bg-white p-3 text-sm text-slate-700">
+                          Simulated score: <span className="font-semibold">
+                            {verification.simulated_after_score === null || verification.simulated_after_score === undefined
+                              ? 'Not available'
+                              : `${verification.simulated_after_score}/100`}
+                          </span>
+                        </p>
+                        <p className="rounded-lg bg-white p-3 text-sm text-slate-700">
+                          Target resolved: <span className="font-semibold">
+                            {verification.target_resolved === null || verification.target_resolved === undefined
+                              ? 'Not determined'
+                              : verification.target_resolved
+                                ? 'Yes'
+                                : 'No'}
+                          </span>
+                        </p>
+                      </div>
+                      {verification.reason ? (
+                        <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">
+                          Reason: {verification.reason}
+                        </p>
+                      ) : null}
+                      <div className="mt-3">
+                        <p className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-500">Regressions</p>
+                        {verification.regressions.length > 0 ? (
+                          <ul className="mt-1 list-inside list-disc text-sm text-rose-800">
+                            {verification.regressions.map((regression, regressionIndex) => (
+                              <li key={`${regression}-${regressionIndex}`}>{regression}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="mt-1 text-sm text-slate-700">None reported.</p>
+                        )}
+                      </div>
+                    </article>
+                  ))
+                ) : (
+                  <p className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm text-slate-600">
+                    No correction verification results were returned.
+                  </p>
+                )}
+              </div>
             </section>
 
             <section className="rounded-[1.5rem] border border-slate-200 bg-white/90 p-4 shadow-soft backdrop-blur sm:p-5">
