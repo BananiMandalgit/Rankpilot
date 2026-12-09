@@ -1,10 +1,10 @@
 # RankPilot
 
-RankPilot is an AI-powered website optimization platform for SEO and AEO work. This repository currently contains only the initial development foundation: the frontend shell, backend shell, crawler shell, AI shell, database structure, documentation scaffold, and local infrastructure for PostgreSQL and Redis.
+RankPilot is a development prototype for single-page SEO and AEO analysis. It currently fetches one HTTP/HTTPS page, extracts basic page data, calculates deterministic SEO/AEO scores, and can optionally request SEO recommendations from Gemini.
 
 ## Purpose
 
-The project will grow incrementally into a tool that can analyze websites, surface optimization opportunities, and eventually generate helpful recommendations. The initial stage intentionally avoids SEO analysis, AEO analysis, crawling logic, AI calls, authentication, reporting, or other product features.
+The prototype does not yet support multi-page crawling, JavaScript-rendered pages, persistence, authentication, or page-element highlighting. Keep the API bound to localhost: URL-fetch SSRF protections are not complete, so do not expose the crawler publicly.
 
 ## Technology Stack
 
@@ -28,10 +28,9 @@ The project will grow incrementally into a tool that can analyze websites, surfa
 ## Local Development Setup
 
 1. Clone the repository.
-2. Copy the example environment files.
-3. Start PostgreSQL and Redis with Docker.
+2. Create a Python virtual environment and install the root requirements.
+3. Run the backend from the repository root.
 4. Install frontend dependencies and run the React app.
-5. Create a Python virtual environment, install backend dependencies, and run the API.
 
 ## Git Branch Workflow
 
@@ -62,33 +61,42 @@ Copy-Item frontend\.env.example frontend\.env
 
 ```powershell
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
 ## Run The Backend
 
+From the repository root in a new PowerShell terminal:
+
 ```powershell
-cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-uvicorn app.main:app --reload
+python -m pip install -r requirements.txt
+python -m uvicorn app.main:app --app-dir backend --reload
 ```
 
-## Start PostgreSQL And Redis
+Run the backend command with the repository root as the current directory. The crawler and SEO packages are top-level siblings of `backend/`.
+
+The Gemini integration is optional. Set `GEMINI_API_KEY` in the backend process environment to enable it; never commit a real key. Without it, analysis continues without AI recommendations.
+
+## Optional Local Infrastructure
 
 ```powershell
 docker compose up -d
 ```
 
-## Verify The Foundation
+PostgreSQL and Redis are not required for the current analysis endpoint.
+
+## Verify The Application
 
 - Open the frontend at `http://localhost:5173`.
 - Check the backend health endpoint at `http://localhost:8000/api/v1/health`.
-- Run the backend test with `pytest tests/backend/test_health.py`.
+- Run the Python tests from the repository root with `python -m pytest -q`.
+- Check the frontend build with `cd frontend; npm run build`.
+- Check TypeScript with `cd frontend; npx tsc --noEmit`.
 
 ## Notes
 
-- No application features are implemented yet.
-- The repository is prepared for incremental development only.
+- Do not run this URL-fetching API on a public interface until SSRF protections are implemented.
+- `GEMINI_API_KEY` is optional and is never needed for the automated test suite.
