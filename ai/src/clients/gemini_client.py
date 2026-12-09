@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 
 from google import genai
+from google.genai import types
 
 from .base import AIClientBase, AIClientConfig
 
@@ -23,7 +24,10 @@ class GeminiClient(AIClientBase):
         if not key:
             raise ValueError("GEMINI_API_KEY is not configured.")
 
-        self._client = genai.Client(api_key=key)
+        self._client = genai.Client(
+            api_key=key,
+            http_options=types.HttpOptions(timeout=30_000),
+        )
 
     def generate(self, prompt: str) -> str:
         response = self._client.models.generate_content(
