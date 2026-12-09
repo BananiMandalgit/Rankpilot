@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.schemas.seo import SEORuleResult
 from app.schemas.verification import AIStatus, CorrectiveAction
 from crawler.src.parsers.html_parser import PageData
-from seo.src.seo_analyzer import SEOAnalyzer
+from seo.src.seo_analyzer import SEOAnalyzer, SEOResult
 
 from ..clients.base import AIClientProtocol
 from ..prompts.seo_recommendation import (
@@ -66,6 +66,8 @@ def generate_structured_recommendation(
     rule_result: SEORuleResult,
     page_data: PageData,
     client: AIClientProtocol | None = None,
+    *,
+    seo_result: SEOResult | None = None,
 ) -> StructuredRecommendationResult:
     """Generate one structured recommendation for an evidence-backed failed rule."""
     operation = _SUPPORTED_OPERATIONS.get(rule_result.rule_id)
@@ -76,10 +78,15 @@ def generate_structured_recommendation(
     if not rule_result.evidence:
         raise ValueError("The failed SEO rule must include extracted evidence.")
 
+    source_result = (
+        seo_result
+        if seo_result is not None
+        else SEOAnalyzer().analyze(page_data)
+    )
     actual_rule = next(
         (
             result
-            for result in SEOAnalyzer().analyze(page_data).rule_results
+            for result in source_result.rule_results
             if result.rule_id == rule_result.rule_id
         ),
         None,
@@ -117,7 +124,14 @@ def generate_structured_recommendation(
 
     try:
         response_text = client.generate(prompt)
-    except (APIError, HTTPError, OSError, RuntimeError, TimeoutError) as error:
+    except (
+        APIError,
+        HTTPError,
+        OSError,
+        RuntimeError,
+        TimeoutError,
+        ValueError,
+    ) as error:
         return StructuredRecommendationResult(
             status="failed",
             reason=f"AI provider request failed ({type(error).__name__}).",
