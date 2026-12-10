@@ -237,6 +237,28 @@ def test_html_dependent_criteria_are_unavailable_when_raw_html_is_missing():
     assert result.aeo_coverage_adjusted_score == pytest.approx(100 * 85 / 95)
 
 
+def test_html_dependent_criteria_are_unavailable_for_empty_successful_response():
+    page_data = extract_page_data_from_html(
+        "",
+        "fixture://aeo",
+        status_code=200,
+    )
+
+    result = AEOAnalyzer().analyze(page_data)
+    criteria = {criterion.criterion_id: criterion for criterion in result.aeo_criteria}
+
+    assert page_data.status_code == 200
+    assert page_data.raw_html == ""
+    for criterion_id in ("aeo.structured_data", "aeo.freshness"):
+        assert criteria[criterion_id].state == "unavailable"
+        assert criteria[criterion_id].unavailable_reason
+        assert criteria[criterion_id].evidence == []
+
+    assert result.aeo_readiness_score == 0.0
+    assert result.aeo_evidence_coverage == pytest.approx(100 * 85 / 95)
+    assert result.aeo_coverage_adjusted_score == 0.0
+
+
 def test_html_dependent_criteria_fail_when_available_html_lacks_signals():
     html = (
         _passing_html()

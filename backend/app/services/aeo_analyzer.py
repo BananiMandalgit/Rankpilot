@@ -69,8 +69,7 @@ class AEOAnalyzer:
             issues.append("No question-heading followed by an answer detected")
 
         # ---------- enhancements: JSON-LD + freshness (need raw HTML) ----------
-        # PageData does not yet expose raw HTML. These checks safely no-op
-        # (None, no penalty) until that field exists, instead of guessing.
+        # An empty body, even after a successful fetch, provides no markup to evaluate.
         raw_html = getattr(page_data, "raw_html", "") or ""
 
         structured_data_ok = None

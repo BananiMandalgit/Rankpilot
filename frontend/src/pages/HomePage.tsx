@@ -149,50 +149,6 @@ function issueToGuidance(issue: string) {
   };
 }
 
-function getAeoChecks(issues: string[]) {
-  const rows = [
-    {
-      label: 'Heading structure',
-      matcher: /heading structure|clear heading/i,
-      detail: 'Headings help users and search engines scan the page quickly.',
-    },
-    {
-      label: 'Question-based content',
-      matcher: /question-like|question-heading|question/i,
-      detail: 'Answer-style sections are useful for customer questions and AEO.',
-    },
-    {
-      label: 'Content depth',
-      matcher: /content is short|300\+|word count/i,
-      detail: 'Longer, useful content gives more room to answer customer needs.',
-    },
-    {
-      label: 'FAQ / Q&A signals',
-      matcher: /faq|q&a|questions and answers/i,
-      detail: 'FAQ content helps pages answer common customer questions directly.',
-    },
-    {
-      label: 'Structured data',
-      matcher: /structured data|json-ld|webpage|article|faqpage|howto/i,
-      detail: 'Schema markup helps answer engines understand page context.',
-    },
-    {
-      label: 'Freshness signals',
-      matcher: /freshness|dateModified|modified_time|<time datetime/i,
-      detail: 'Freshness signals show the content remains relevant and maintained.',
-    },
-  ];
-
-  return rows.map((check) => {
-    const failed = issues.some((issue) => check.matcher.test(issue));
-    return {
-      ...check,
-      status: failed ? 'fail' : 'pass',
-      passLabel: failed ? 'Needs attention' : 'Passed',
-    };
-  });
-}
-
 function buildPageSummary(analysis: AnalyzeResponse | null) {
   if (!analysis) {
     return {
