@@ -1,0 +1,3 @@
+-r backend/requirements.txt
+-r crawler/requirements.txt
+-r ai/requirements.txt
