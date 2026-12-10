@@ -220,6 +220,43 @@ def test_unavailable_text_and_structure_reduce_evidence_coverage():
     )
 
 
+def test_html_dependent_criteria_are_unavailable_when_raw_html_is_missing():
+    page_data = _page_from_html(_passing_html())
+    page_data.raw_html = ""
+
+    result = AEOAnalyzer().analyze(page_data)
+    criteria = {criterion.criterion_id: criterion for criterion in result.aeo_criteria}
+
+    for criterion_id in ("aeo.structured_data", "aeo.freshness"):
+        assert criteria[criterion_id].state == "unavailable"
+        assert criteria[criterion_id].unavailable_reason
+        assert criteria[criterion_id].evidence == []
+
+    assert result.aeo_readiness_score == 100.0
+    assert result.aeo_evidence_coverage == pytest.approx(100 * 85 / 95)
+    assert result.aeo_coverage_adjusted_score == pytest.approx(100 * 85 / 95)
+
+
+def test_html_dependent_criteria_fail_when_available_html_lacks_signals():
+    html = (
+        _passing_html()
+        .replace('<meta property="article:modified_time" content="2026-01-01">', "")
+        .replace(
+            '<script type="application/ld+json">'
+            '{"@context":"https://schema.org","@type":"Article"}'
+            "</script>",
+            "",
+        )
+    )
+
+    result = AEOAnalyzer().analyze(_page_from_html(html))
+    states = {criterion.criterion_id: criterion.state for criterion in result.aeo_criteria}
+
+    assert states["aeo.structured_data"] == "fail"
+    assert states["aeo.freshness"] == "fail"
+    assert result.aeo_evidence_coverage == 100.0
+
+
 def test_zero_evaluated_criteria_returns_null_scores_and_zero_coverage():
     unavailable = {
         field: "unavailable"
