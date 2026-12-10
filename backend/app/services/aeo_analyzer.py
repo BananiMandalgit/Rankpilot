@@ -69,8 +69,7 @@ class AEOAnalyzer:
             issues.append("No question-heading followed by an answer detected")
 
         # ---------- enhancements: JSON-LD + freshness (need raw HTML) ----------
-        # PageData does not yet expose raw HTML. These checks safely no-op
-        # (None, no penalty) until that field exists, instead of guessing.
+        # An empty body, even after a successful fetch, provides no markup to evaluate.
         raw_html = getattr(page_data, "raw_html", "") or ""
 
         structured_data_ok = None
@@ -120,11 +119,6 @@ class AEOAnalyzer:
         extracted_text = getattr(page_data, "text", "") or ""
         blocks = getattr(page_data, "document_structure", [])
         raw_html = getattr(page_data, "raw_html", "") or ""
-        extraction_succeeded = any(
-            state in ("present", "absent")
-            for state in availability.values()
-        ) if isinstance(availability, dict) else False
-
         results: list[AEOCriterionResult] = []
 
         heading_blocks = [
@@ -213,7 +207,7 @@ class AEOAnalyzer:
                 "A question heading followed by an answer block is required.",
             ))
 
-        html_available = bool(raw_html) or extraction_succeeded
+        html_available = bool(raw_html)
         if not html_available:
             results.append(self._unavailable_result(
                 "aeo.structured_data",
